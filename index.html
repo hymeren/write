@@ -195,9 +195,9 @@ body.drop #page { outline: 2px dashed var(--accent); outline-offset: -8px; }
       <button data-f="u" title="Underline (Ctrl/Cmd+U)"><u>U</u></button>
     </div>
     <div class="row">
-      <button data-h="1" title="Heading 1 (Ctrl/Cmd+Alt+1)">H1</button>
-      <button data-h="2" title="Heading 2 (Ctrl/Cmd+Alt+2)">H2</button>
-      <button data-h="3" title="Heading 3 (Ctrl/Cmd+Alt+3)">H3</button>
+      <button data-h="1" title="Heading 1 (Ctrl/Cmd+Alt+1). Type -- to end the heading and keep writing on the same line.">H1</button>
+      <button data-h="2" title="Heading 2 (Ctrl/Cmd+Alt+2). Type -- to end the heading and keep writing on the same line.">H2</button>
+      <button data-h="3" title="Heading 3 (Ctrl/Cmd+Alt+3). Type -- to end the heading and keep writing on the same line.">H3</button>
     </div>
     <button id="brk" title="Insert a scene break">Scene break</button>
   </div>
@@ -221,7 +221,7 @@ body.drop #page { outline: 2px dashed var(--accent); outline-offset: -8px; }
 <div id="page">
   <div id="stack">
     <div id="mirror" aria-hidden="true"></div>
-    <textarea id="editor" placeholder="Start writing. Begin a line with # for a heading." spellcheck="false"
+    <textarea id="editor" placeholder="Start writing. Begin a line with # for a heading, and type -- to end the heading and keep going on the same line." spellcheck="false"
       autocomplete="off" autocapitalize="sentences" aria-label="Writing area"></textarea>
   </div>
 </div>
@@ -245,6 +245,24 @@ body.drop #page { outline: 2px dashed var(--accent); outline-offset: -8px; }
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 
+  // ---------- headings ----------
+  // A line starting with # is a heading. A bare -- (exactly two hyphens, not part of a longer run)
+  // ends the heading, and whatever follows on that line is normal text.
+  // Without a --, the heading runs to the end of the line, same as before.
+  var HEAD = /^(#{1,6})([ \t][^\n]*)?$/;
+  var SCENE = /^(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
+  function splitHeading(line) {
+    var m = HEAD.exec(line);
+    if (!m) return null;
+    var body = m[2] || '', cut = -1, re = /-{2,}/g, k;
+    while ((k = re.exec(body))) { if (k[0].length === 2) { cut = k.index; break; } }
+    return {
+      hashes: m[1],
+      text: cut < 0 ? body : body.slice(0, cut),
+      rest: cut < 0 ? null : body.slice(cut + 2)
+    };
+  }
+
   // ---------- title and file name: first heading, else Draft + date and time ----------
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function stamp() {
@@ -261,8 +279,9 @@ body.drop #page { outline: 2px dashed var(--accent); outline-offset: -8px; }
       .slice(0, 80);
   }
   function headingTitle() {
-    var m = /^#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/m.exec(editor.value);
-    return m ? cleanName(m[1]) : '';
+    var m = /^#{1,6}[ \t][^\n]*/m.exec(editor.value);
+    var h = m && splitHeading(m[0]);
+    return h ? cleanName(h.text.replace(/[ \t]+#+[ \t]*$/, '')) : '';
   }
   function refreshDocTitle() {
     var t = headingTitle();
@@ -271,12 +290,21 @@ body.drop #page { outline: 2px dashed var(--accent); outline-offset: -8px; }
 
   // ---------- coloring layer behind the textarea ----------
   function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function fmt(s) { return esc(s).replace(/\*{1,3}|&lt;\/?u&gt;/g, '<span class="m">$&</span>'); }
   function render() {
-    mirror.innerHTML = esc(editor.value)
-      .replace(/^(#{1,6})([ \t].*)?$/gm, '<span class="h"><span class="m">$1</span>$2</span>')
-      .replace(/^(?:-{3,}|\*{3,}|_{3,})[ \t]*$/gm, '<span class="m">$&</span>')
-      .replace(/\*{1,3}|&lt;\/?u&gt;/g, '<span class="m">$&</span>')
-      + '\u200b';
+    var lines = editor.value.split('\n'), out = new Array(lines.length);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i], h = splitHeading(line);
+      if (h) {
+        out[i] = '<span class="h"><span class="m">' + h.hashes + '</span>' + fmt(h.text) + '</span>' +
+          (h.rest === null ? '' : '<span class="m">--</span>' + fmt(h.rest));
+      } else if (SCENE.test(line)) {
+        out[i] = '<span class="m">' + esc(line) + '</span>';
+      } else {
+        out[i] = fmt(line);
+      }
+    }
+    mirror.innerHTML = out.join('\n') + '\u200b';
   }
 
   // ---------- theme ----------
@@ -534,8 +562,8 @@ body.drop #page { outline: 2px dashed var(--accent); outline-offset: -8px; }
     var a = lineStart(v, s);
     var b = v.indexOf('\n', e); if (b < 0) b = v.length;
     var out = v.slice(a, b).split('\n').map(function (line) {
-      var m = /^(#{1,6})[ \t]+/.exec(line);
-      var body = line.replace(/^#{1,6}[ \t]+/, '');
+      var m = /^(#{1,6})(?:[ \t]+|$)/.exec(line);
+      var body = line.replace(/^#{1,6}(?:[ \t]+|$)/, '');
       return (m && m[1].length === level) ? body : '#'.repeat(level) + ' ' + body;
     }).join('\n');
     replaceRange(a, b, out);
@@ -589,9 +617,27 @@ body.drop #page { outline: 2px dashed var(--accent); outline-offset: -8px; }
   $('brk').onclick = sceneBreak;
 
   // ---------- download and open ----------
+  // In a real Markdown file, "# Title -- text" would be one long heading. So on the way out,
+  // the -- is dropped and the text after it moves to its own paragraph under the heading.
+  function exportMd(md) {
+    if (md.indexOf('--') < 0) return md;
+    var lines = md.split('\n'), out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var h = splitHeading(lines[i]);
+      if (h && h.rest !== null) {
+        var t = h.text.trim(), r = h.rest.replace(/^[ \t]+/, '');
+        if (t) out.push(h.hashes + h.text.replace(/[ \t]+$/, ''));
+        if (r.trim()) { if (t) out.push(''); out.push(r); }
+        else if (!t) out.push('');
+      } else {
+        out.push(lines[i]);
+      }
+    }
+    return out.join('\n');
+  }
   function download() {
     var name = (headingTitle() || 'Draft ' + stamp()) + '.md';
-    var blob = new Blob([editor.value], { type: 'text/markdown;charset=utf-8' });
+    var blob = new Blob([exportMd(editor.value)], { type: 'text/markdown;charset=utf-8' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url; a.download = name;
@@ -635,7 +681,7 @@ body.drop #page { outline: 2px dashed var(--accent); outline-offset: -8px; }
     copyTimer = setTimeout(function () { copyBtn.textContent = 'Copy plain text'; }, 1600);
   }
   copyBtn.onclick = function () {
-    var txt = plainText(editor.value);
+    var txt = plainText(exportMd(editor.value));
     if (!txt.trim()) { flashCopy('Nothing to copy'); return; }
     copyText(txt).then(function () { flashCopy('Copied'); }, function () { flashCopy('Copy failed'); });
   };
